@@ -234,14 +234,23 @@ internal static class Generator
 
         source = source.AppendLine($"namespace MoonRose.Content;").AppendBlankLine();
 
+        using (source.StartBlock($"public enum MissingKeyLookupBehaviour"))
+        {
+            foreach (MissingKeyLookupBehaviour behaviour in Enum.GetValues(typeof(MissingKeyLookupBehaviour)))
+            {
+                source.AppendLine($"{behaviour} = {(int)behaviour},");
+            }
+        }
+        source = source.AppendBlankLine();
+
         source = source.AppendLine($"[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false, Inherited = false)]");
-        using (source.StartBlock($"public class ContentAttribute(string fileExtension = \"\", bool takeOverDirectory = false, bool generateStorage = true, bool NewtonsoftSerializer = false) : Attribute"))
+        using (source.StartBlock($"public class ContentAttribute(string fileExtension = \"\", bool takeOverDirectory = false, bool generateStorage = true, bool NewtonsoftSerializer = false, MissingKeyLookupBehaviour missingKeyLookupBehaviour = MissingKeyLookupBehaviour.GetDefault) : Attribute"))
         {
 
         }
         source = source.AppendBlankLine();
         source = source.AppendLine($"[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false, Inherited = false)]");
-        using (source.StartBlock($"public class ContentLoaderAttribute<T>(string fileExtension = \"\", bool takeOverDirectory = false, bool generateStorage = true, bool NewtonsoftSerializer = false) : Attribute"))
+        using (source.StartBlock($"public class ContentLoaderAttribute<T>(string fileExtension = \"\", bool takeOverDirectory = false, bool generateStorage = true, bool NewtonsoftSerializer = false, MissingKeyLookupBehaviour missingKeyLookupBehaviour = MissingKeyLookupBehaviour.GetDefault) : Attribute"))
         {
 
         }
@@ -370,6 +379,10 @@ internal static class Generator
             source.AppendLine($"//{classDeclaration.Debug}");
             source.AppendLine($"public int Count => nextID;");
             source.AppendLine($"{keyClassName} defaultKey = new {keyClassName}(0);");
+            if (classDeclaration.MissingKeyLookupBehaviour == MissingKeyLookupBehaviour.RegisterNew)
+            {
+                source.AppendLine($"readonly HashSet<string> reserved = [];");
+            }
 
             using (source.StartBlock($"public void SetDefaultKey({keyClassName} key)"))
             {
@@ -388,10 +401,23 @@ internal static class Generator
 
             using (source.StartBlock($"public {keyClassName} LookupKey(string name)"))
             {
+                source.AppendLine($"name = name.ToLower();");
                 using (source.StartBlock($"if (!Contains(name))"))
                 {
-                    source.AppendLine($"Logger.LogWarn($\"Looked up unregistered {classDeclaration.Name} key {{name}}\");");
-                    source.AppendLine($"return defaultKey;");
+                    switch (classDeclaration.MissingKeyLookupBehaviour)
+                    {
+                        case MissingKeyLookupBehaviour.RegisterNew:
+                            source.AppendLine($"reserved.Add(name);");
+                            source.AppendLine($"return Register(name, default);");
+                            break;
+                        case MissingKeyLookupBehaviour.Throw:
+                            source.AppendLine($"throw new KeyNotFoundException($\"Looked up unregistered {classDeclaration.Name} key {{name}}\");");
+                            break;
+                        default:
+                            source.AppendLine($"Logger.LogWarn($\"Looked up unregistered {classDeclaration.Name} key {{name}}\");");
+                            source.AppendLine($"return defaultKey;");
+                            break;
+                    }
                 }
                 source.AppendLine($"return new {keyClassName}(NameToID[name]);");
             }
@@ -408,7 +434,7 @@ internal static class Generator
 
             using (source.StartBlock($"public {classDeclaration.Name} Lookup(string name)"))
             {
-                
+                source.AppendLine($"name = name.ToLower();");
                 source.AppendLine($"return lookup[name];");
             }
 
@@ -429,9 +455,17 @@ internal static class Generator
 
             using (source.StartBlock($"public {keyClassName} Register(string name, {classDeclaration.Name} thing)"))
             {
+                source.AppendLine($"name = name.ToLower();");
                 using (source.StartBlock($"if (NameToID.TryGetValue(name, out var existingID))"))
                 {
-                    source.AppendLine($"Logger.LogWarn($\"Overriding {classDeclaration.Name} {{name}} with new value!\");");
+                    if (classDeclaration.MissingKeyLookupBehaviour == MissingKeyLookupBehaviour.RegisterNew)
+                    {
+                        source.AppendLine($"if (!reserved.Remove(name)) Logger.LogWarn($\"Overriding {classDeclaration.Name} {{name}} with new value!\");");
+                    }
+                    else
+                    {
+                        source.AppendLine($"Logger.LogWarn($\"Overriding {classDeclaration.Name} {{name}} with new value!\");");
+                    }
                     if (classDeclaration.Disposable)
                     {
                         source.AppendLine($"storage[existingID]?.Dispose();");
@@ -461,6 +495,10 @@ internal static class Generator
                 source.AppendLine($"lookup.Clear();");
                 source.AppendLine($"IDToName.Clear();");
                 source.AppendLine($"NameToID.Clear();");
+                if (classDeclaration.MissingKeyLookupBehaviour == MissingKeyLookupBehaviour.RegisterNew)
+                {
+                    source.AppendLine($"reserved.Clear();");
+                }
                 if (classDeclaration.Disposable)
                 {
                     using (source.StartBlock($"foreach (var item in storage)"))
