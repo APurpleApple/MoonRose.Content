@@ -408,7 +408,7 @@ internal static class Generator
                     {
                         case MissingKeyLookupBehaviour.RegisterNew:
                             source.AppendLine($"reserved.Add(name);");
-                            source.AppendLine($"return Register(name, default);");
+                            source.AppendLine($"return Register(name, new());");
                             break;
                         case MissingKeyLookupBehaviour.Throw:
                             source.AppendLine($"throw new KeyNotFoundException($\"Looked up unregistered {classDeclaration.Name} key {{name}}\");");
